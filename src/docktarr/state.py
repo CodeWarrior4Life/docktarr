@@ -99,6 +99,9 @@ class StateStore:
                 burst = raw.get("arr_burst")
                 if isinstance(burst, dict):
                     self._arr_burst = burst
+                saga = raw.get("saga_collections")
+                if isinstance(saga, dict):
+                    self._saga_collections = saga
             else:
                 self._data = {k: IndexerState.from_dict(v) for k, v in raw.items()}
         except (KeyError, ValueError) as exc:
@@ -114,8 +117,13 @@ class StateStore:
         # otherwise stay legacy-flat so older docktarr versions can still
         # consume our state file in the event of a downgrade.
         burst = getattr(self, "_arr_burst", None)
-        if burst:
-            payload: dict = {"indexers": indexers, "arr_burst": burst}
+        saga = getattr(self, "_saga_collections", None)
+        if burst or saga:
+            payload: dict = {"indexers": indexers}
+            if burst:
+                payload["arr_burst"] = burst
+            if saga:
+                payload["saga_collections"] = saga
         else:
             payload = indexers
         self._path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

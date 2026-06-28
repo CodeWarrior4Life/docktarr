@@ -119,6 +119,70 @@ class ArrClient:
             return data
         return data.get("records", [])
 
+    async def list_collections(self) -> list[dict]:
+        """GET ``/api/v3/collection`` — Radarr's TMDb-collection list.
+
+        Each entry carries ``tmdbId`` (the TMDb *collection* id), ``title``,
+        ``monitored``, ``qualityProfileId``, ``rootFolderPath``,
+        ``searchOnAdd`` and a ``movies`` list whose members each expose
+        ``tmdbId`` (movie), ``title`` and a ``movieFileId`` (0/absent when the
+        film is not yet owned). Used by :mod:`docktarr.saga_collections` to
+        discover sagas. Radarr-only (v3); Sonarr has no equivalent.
+        """
+        resp = await self._client.get(
+            f"{self._url}/api/v3/collection",
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, list):
+            return data
+        return data.get("records", [])
+
+    async def get_collection(self, collection_id: int) -> dict:
+        """GET ``/api/v3/collection/{id}`` — a single Radarr collection."""
+        resp = await self._client.get(
+            f"{self._url}/api/v3/collection/{collection_id}",
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    async def update_collection(self, collection: dict) -> dict:
+        """PUT ``/api/v3/collection/{id}`` — update a Radarr collection.
+
+        Radarr's PUT expects the full collection resource back. Callers
+        mutate a copy of the GET payload (e.g. set ``monitored: true``,
+        ``monitorMovies: true``, ``qualityProfileId``, ``rootFolderPath``)
+        and pass it here. Used to flip a saga to monitored so its missing
+        members get added as monitored movie entries.
+        """
+        cid = collection["id"]
+        resp = await self._client.put(
+            f"{self._url}/api/v3/collection/{cid}",
+            json=collection,
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        return resp.json() if resp.content else collection
+
+    async def movies_search(self, movie_ids: list[int]) -> dict:
+        """POST ``/api/v3/command`` ``MoviesSearch`` for the given movie ids.
+
+        Mirrors how Radarr's UI fires a batch search. The runaway-drain
+        protection in :mod:`docktarr.arr_command_queue` watches the resulting
+        command queue, so :mod:`docktarr.saga_collections` rate-limits the
+        *size* of each batch (``max_grabs_per_run``) rather than firing
+        per-movie commands.
+        """
+        resp = await self._client.post(
+            f"{self._url}/api/v3/command",
+            json={"name": "MoviesSearch", "movieIds": list(movie_ids)},
+            headers=self._headers(),
+        )
+        resp.raise_for_status()
+        return resp.json() if resp.content else {}
+
     async def delete_command(self, command_id: int) -> None:
         """DELETE ``/api/v{version}/command/{id}`` — cancel a queued command.
 

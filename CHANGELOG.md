@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.8.0 — 2026-06-28
+
+### Auto-Saga Collections (`saga_collections` — movies, v1)
+
+New module implementing the *Auto-Saga Collections* spec against Radarr +
+Plex + Jellyfin. Two precepts, movies only (TV/Sonarr is phase 2):
+
+1. **Marathon list (Precept 1)** — for every owned saga, a playable,
+   all-users-visible collection is materialized on each enabled media server
+   and kept in sync as members arrive.
+2. **Auto-complete the saga (Precept 2)** — owning ≥ `threshold` (default 1)
+   members of a known TMDb collection auto-monitors + searches the missing
+   members, governed by a per-run grab cap so threshold-1 can't flood the
+   queue.
+
+### Added
+- **`src/docktarr/saga_collections.py`** — `discover_sagas` (parses Radarr
+  `GET /api/v3/collection` into owned/missing splits),
+  `backfill_acquisition` (monitor qualifying collections + dedupe/sort/CAP
+  missing-member searches, **no silent truncation** — deferred members are
+  logged and named in the notification), `materialize` (idempotent,
+  non-destructive collection upsert across providers), `run` (orchestrates
+  discover → acquire → materialize → notify and persists the one-time
+  `backfill_done` flag), and the `CollectionProvider` interface.
+- **`src/docktarr/jellyfin_api.py`** — minimal Jellyfin client
+  (`X-Emby-Token` auth, find movies by `Tmdb` ProviderId, list/create/add
+  BoxSets via `POST /Collections` + `POST /Collections/{id}/Items`) and
+  `JellyfinProvider`.
+- **`PlexProvider` + collection helpers in `plex_api.py`** — static
+  (explicit-membership) Plex Collections; library items matched by
+  `tmdb://` / `imdb://` GUID; docktarr-owned collections are labelled with
+  `owned_tag` so hand-made ones are never clobbered.
+- **`saga_collections` YAML config block** (`config.py` / `yaml_config.py`)
+  with SAFE defaults — `acquisition.mode` defaults to **`monitor-only`** in
+  code; the operator flips to `full-auto` deliberately. `max_grabs_per_run`
+  20, `threshold` 1, `owned_tag` `docktarr:saga`. Endpoints per spec
+  (Plex `watch.matrixmedia.fun`, Jellyfin `10.0.0.111:8096`, Radarr
+  `10.0.0.16:7878`).
+- **`saga_collections.summary` notification** — run summary (sagas qualified,
+  grabs queued, grabs deferred over cap + names, collections upserted,
+  providers skipped).
+- **Scheduler wire-up** in `main.py` behind `saga_collections.enabled`
+  (skips if Radarr unconfigured; builds Plex/Jellyfin providers from env
+  tokens each tick; a dead media server is skipped per-run, never crashing
+  the tick).
+- **Radarr collection + search methods on `ArrClient`** —
+  `list_collections`, `get_collection`, `update_collection`, `movies_search`.
+- **`backfill_done` persistence** — new `saga_collections` envelope key in
+  `state.py` so the one-time full-library sweep runs once, then incremental.
+
+### Guardrails
+- Per-run grab cap + reuse of `arr_command_queue` runaway-drain protection.
+- `monitor-only` kill-switch posture (collections appear, no auto-grab).
+- Graceful degradation: unreachable Radarr or media server is skipped with a
+  warning and reported in the summary — never crashes the tick.
+
 ## 0.7.2 — 2026-05-14
 
 ### Liveness-first design

@@ -79,6 +79,12 @@ _TEMPLATES = {
     "arr_scheduler.error": (
         "**[Docktarr]** {service} scheduler probe error: {error}"
     ),
+    "saga_collections.summary": (
+        "**[Docktarr] Saga Collections** ({mode}) — {sagas} saga(s) qualified "
+        "of {discovered} discovered | grabs queued: {grabs}, deferred: "
+        "{deferred} ({deferred_titles}) | collections upserted: {collections} "
+        "| providers skipped: {skipped}"
+    ),
 }
 
 

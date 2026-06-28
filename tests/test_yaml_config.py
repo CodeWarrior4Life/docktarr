@@ -85,6 +85,63 @@ def test_parses_permission_health_section(tmp_path):
     assert ph.fix_path_translation["/data/Video"] == "/share/CACHEDEV1_DATA/Media/Video"
 
 
+def test_parses_saga_collections_section(tmp_path):
+    p = tmp_path / "docktarr.yaml"
+    p.write_text(
+        textwrap.dedent("""
+        saga_collections:
+          enabled: true
+          threshold: 1
+          acquisition:
+            mode: full-auto
+            max_grabs_per_run: 5
+            quality_profile: "HD-1080p"
+            root_folder: "/movies"
+            order: popularity
+          collections:
+            prune_unowned: true
+            owned_tag: "docktarr:saga"
+          servers:
+            plex:
+              enabled: true
+              url: "https://watch.matrixmedia.fun"
+              token_env: "PLEX_TOKEN"
+              movie_section: "Movies"
+            jellyfin:
+              enabled: true
+              url: "http://10.0.0.111:8096"
+              api_key_env: "JELLYFIN_API_KEY"
+              movie_library: "Movies"
+    """)
+    )
+    cfg = load_yaml_config(p)
+    sc = cfg.saga_collections
+    assert sc is not None
+    assert sc.enabled is True
+    assert sc.threshold == 1
+    assert sc.acquisition_mode == "full-auto"
+    assert sc.max_grabs_per_run == 5
+    assert sc.order == "popularity"
+    assert sc.prune_unowned is True
+    assert sc.owned_tag == "docktarr:saga"
+    assert sc.plex.enabled is True
+    assert sc.plex.url == "https://watch.matrixmedia.fun"
+    assert sc.plex.token_env == "PLEX_TOKEN"
+    assert sc.plex.movie_section == "Movies"
+    # api_key_env maps onto the shared token_env field
+    assert sc.jellyfin.token_env == "JELLYFIN_API_KEY"
+    assert sc.jellyfin.movie_section == "Movies"
+
+
+def test_saga_collections_defaults_to_monitor_only(tmp_path):
+    p = tmp_path / "docktarr.yaml"
+    p.write_text("saga_collections:\n  enabled: true\n")
+    cfg = load_yaml_config(p)
+    # SAFE default: no acquisition block → monitor-only, not full-auto.
+    assert cfg.saga_collections.acquisition_mode == "monitor-only"
+    assert cfg.saga_collections.max_grabs_per_run == 20
+
+
 def test_raises_on_invalid_yaml(tmp_path):
     p = tmp_path / "bad.yaml"
     p.write_text("this: [: not valid")

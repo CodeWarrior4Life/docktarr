@@ -95,11 +95,44 @@ class ArrCommandQueueYamlConfig:
 
 
 @dataclass(frozen=True)
+class SagaServerYamlConfig:
+    enabled: bool = False
+    url: str = ""
+    token_env: str = ""
+    movie_section: str = "Movies"
+
+
+@dataclass(frozen=True)
+class SagaCollectionsYamlConfig:
+    """YAML-side config for :mod:`docktarr.saga_collections`.
+
+    SAFE-BY-DEFAULT: ``acquisition_mode`` defaults to ``monitor-only`` even
+    though the spec's eventual launch posture is ``full-auto`` — the operator
+    flips it deliberately. ``enabled`` defaults to True so the module is wired
+    once a ``saga_collections`` block is present, but it only ever materializes
+    collections (no auto-grab) until the mode is changed.
+    """
+
+    enabled: bool = True
+    threshold: int = 1
+    acquisition_mode: str = "monitor-only"
+    max_grabs_per_run: int = 20
+    quality_profile: str = "HD-1080p"
+    root_folder: str = "/movies"
+    order: str = "release_date"
+    prune_unowned: bool = False
+    owned_tag: str = "docktarr:saga"
+    plex: SagaServerYamlConfig = field(default_factory=SagaServerYamlConfig)
+    jellyfin: SagaServerYamlConfig = field(default_factory=SagaServerYamlConfig)
+
+
+@dataclass(frozen=True)
 class YamlConfig:
     hw_capability: HWCapabilityConfig | None = None
     media_container_audit: MediaContainerAuditConfig | None = None
     permission_health: PermissionHealthConfig | None = None
     arr_command_queue: ArrCommandQueueYamlConfig | None = None
+    saga_collections: SagaCollectionsYamlConfig | None = None
 
 
 def load_yaml_config(path: Path | str) -> YamlConfig:
@@ -199,9 +232,41 @@ def load_yaml_config(path: Path | str) -> YamlConfig:
             ),
         )
 
+    sc = None
+    if s := raw.get("saga_collections"):
+        acq_block = s.get("acquisition", {}) or {}
+        col_block = s.get("collections", {}) or {}
+        servers = s.get("servers", {}) or {}
+
+        def _server(block: dict, default_section_key: str) -> SagaServerYamlConfig:
+            block = block or {}
+            return SagaServerYamlConfig(
+                enabled=bool(block.get("enabled", False)),
+                url=str(block.get("url", "")),
+                token_env=str(
+                    block.get("token_env") or block.get("api_key_env") or ""
+                ),
+                movie_section=str(block.get(default_section_key, "Movies")),
+            )
+
+        sc = SagaCollectionsYamlConfig(
+            enabled=bool(s.get("enabled", True)),
+            threshold=int(s.get("threshold", 1)),
+            acquisition_mode=str(acq_block.get("mode", "monitor-only")),
+            max_grabs_per_run=int(acq_block.get("max_grabs_per_run", 20)),
+            quality_profile=str(acq_block.get("quality_profile", "HD-1080p")),
+            root_folder=str(acq_block.get("root_folder", "/movies")),
+            order=str(acq_block.get("order", "release_date")),
+            prune_unowned=bool(col_block.get("prune_unowned", False)),
+            owned_tag=str(col_block.get("owned_tag", "docktarr:saga")),
+            plex=_server(servers.get("plex", {}), "movie_section"),
+            jellyfin=_server(servers.get("jellyfin", {}), "movie_library"),
+        )
+
     return YamlConfig(
         hw_capability=hw,
         media_container_audit=mca,
         permission_health=ph,
         arr_command_queue=acq,
+        saga_collections=sc,
     )

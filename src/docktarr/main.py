@@ -648,6 +648,122 @@ async def _build_scheduler_for_test(
             plex_throttle_cfg.grace,
         )
 
+    # --- saga_collections (Auto-Saga Collections) ---
+    # Precept 2 (monitor + capped search of missing saga members via Radarr)
+    # + Precept 1 (materialize owned-saga collections into Plex/Jellyfin).
+    # Enabled behind its YAML flag; acquisition defaults to monitor-only
+    # (safe) until the operator flips mode to full-auto. Skips entirely if
+    # Radarr isn't configured. A dead media server is skipped per-run, never
+    # crashing the tick.
+    _sc_yaml = config.yaml.saga_collections
+    if _sc_yaml and _sc_yaml.enabled and arr_clients.get("Radarr"):
+        from docktarr.saga_collections import (
+            SagaCollectionsConfig,
+            SagaContext,
+            ServerConfig,
+            run as run_saga_collections,
+        )
+
+        def _server_cfg(s) -> ServerConfig:
+            return ServerConfig(
+                enabled=s.enabled,
+                url=s.url,
+                token_env=s.token_env,
+                movie_section=s.movie_section,
+            )
+
+        _sc_cfg = SagaCollectionsConfig(
+            enabled=_sc_yaml.enabled,
+            threshold=_sc_yaml.threshold,
+            acquisition_mode=_sc_yaml.acquisition_mode,
+            max_grabs_per_run=_sc_yaml.max_grabs_per_run,
+            quality_profile=_sc_yaml.quality_profile,
+            root_folder=_sc_yaml.root_folder,
+            order=_sc_yaml.order,
+            prune_unowned=_sc_yaml.prune_unowned,
+            owned_tag=_sc_yaml.owned_tag,
+            plex=_server_cfg(_sc_yaml.plex),
+            jellyfin=_server_cfg(_sc_yaml.jellyfin),
+        )
+
+        _radarr_client = arr_clients["Radarr"]
+        _saga_interval = os.environ.get("SAGA_COLLECTIONS_INTERVAL", "6h")
+
+        async def _saga_collections_job():
+            # Build providers fresh each tick: tokens come from env (triple-
+            # stored secrets) and a provider that can't be built (missing
+            # token) is simply omitted — never fatal.
+            providers: list = []
+            if _sc_cfg.plex.enabled:
+                token = os.environ.get(_sc_cfg.plex.token_env, "").strip()
+                if _sc_cfg.plex.url and token:
+                    from docktarr.plex_api import PlexClient, PlexProvider
+
+                    providers.append(
+                        PlexProvider(
+                            PlexClient(_sc_cfg.plex.url, token),
+                            movie_section=_sc_cfg.plex.movie_section,
+                            owned_tag=_sc_cfg.owned_tag,
+                        )
+                    )
+                else:
+                    log.warning(
+                        "saga_collections: Plex enabled but url/%s missing — skipping",
+                        _sc_cfg.plex.token_env,
+                    )
+            if _sc_cfg.jellyfin.enabled:
+                token = os.environ.get(_sc_cfg.jellyfin.token_env, "").strip()
+                if _sc_cfg.jellyfin.url and token:
+                    from docktarr.jellyfin_api import JellyfinClient, JellyfinProvider
+
+                    providers.append(
+                        JellyfinProvider(
+                            JellyfinClient(_sc_cfg.jellyfin.url, token),
+                            library=_sc_cfg.jellyfin.movie_section,
+                            owned_tag=_sc_cfg.owned_tag,
+                        )
+                    )
+                else:
+                    log.warning(
+                        "saga_collections: Jellyfin enabled but url/%s missing — "
+                        "skipping",
+                        _sc_cfg.jellyfin.token_env,
+                    )
+
+            ctx = SagaContext(
+                radarr=_radarr_client,
+                providers=providers,
+                cfg=_sc_cfg,
+                notifier=notifier,
+                state=state,
+            )
+            try:
+                await run_saga_collections(ctx)
+            finally:
+                for p in providers:
+                    try:
+                        await p.close()
+                    except Exception:
+                        pass
+
+        scheduler.add_job(
+            _saga_collections_job,
+            "interval",
+            seconds=parse_duration(_saga_interval).total_seconds(),
+            id="saga_collections",
+            next_run_time=datetime.now(timezone.utc),
+        )
+        log.info(
+            "saga_collections enabled (mode=%s, threshold=%d, max_grabs=%d, "
+            "interval=%s, plex=%s, jellyfin=%s)",
+            _sc_cfg.acquisition_mode,
+            _sc_cfg.threshold,
+            _sc_cfg.max_grabs_per_run,
+            _saga_interval,
+            _sc_cfg.plex.enabled,
+            _sc_cfg.jellyfin.enabled,
+        )
+
     # Daily digest
     hour, minute = (int(x) for x in config.digest_time.split(":"))
     scheduler.add_job(
