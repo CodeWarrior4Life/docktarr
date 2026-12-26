@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.2 — 2026-12-26
+
+### Security
+- **No more secrets in the logs.** httpx logged every request URL at INFO,
+  and a Telegram `sendMessage` URL carries the bot token in its path, so the
+  token was printed on every alert (it reached an agent transcript on
+  2026-12-26; that token already returned 401). `httpx`/`httpcore` loggers are
+  now WARNING, and a redacting filter on the root handlers masks
+  `/bot<token>/` and `api_key=`/`token=`/`X-Api-Key:` values in any record.
+  Tests: `tests/test_log_redact.py`. TKT-af80e28b.
+
 ## 0.10.1 — 2026-07-26
 
 ### Fixed

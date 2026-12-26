@@ -1199,6 +1199,10 @@ async def main() -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+    # Keep secrets (Telegram bot token in httpx request URLs, API keys) out of logs.
+    from docktarr import log_redact
+
+    log_redact.install()
 
     from importlib.metadata import PackageNotFoundError, version as _pkg_version
 
